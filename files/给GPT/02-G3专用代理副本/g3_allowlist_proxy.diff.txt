@@ -1,0 +1,44 @@
+--- g3/g3_allowlist_proxy.py v1.1.2
++++ g3/g3_allowlist_proxy.py v1.1.3
+@@ -3,8 +3,12 @@
+ """G3-dedicated allowlist CONNECT/HTTP proxy (stdlib only; derived from /root/g2/g1c_allowlist_proxy.py).
+ 
+-- G3 copy (v1.1.2): semantics unchanged except connection-level idle timeout and connection-end logging:
+-  a connection is closed only when NO bytes flow in EITHER direction for --idle-timeout seconds (default 600.0s);
++- G3 copy (v1.1.3): semantics unchanged except connection-level idle timeout and connection-end logging:
++  a connection is closed only when NO bytes flow in either direction for --idle-timeout seconds (default 600.0s);
+   no per-direction recv timeout; every connection end is logged as JSONL event:
+   `normal_eof` | `idle_timeout_close` | `relay_error`.
++  Counter semantics: bytes_client_to_upstream / bytes_upstream_to_client count bytes RECEIVED from each side
++  via recv() (received volume, not confirmed-delivered bytes; a send failure carries the relay_error event).
++  If writing the connection-end log fails, it is NOT swallowed: a JSONL fallback record is appended to
++  `<log>.faillog` and a line is written to stderr.
+ - Listens ONLY on 127.0.0.1:<port>.
+ - Exact hostname allowlist (lowercase); no wildcard, no suffix match.
+@@ -13,5 +17,5 @@
+ - Every request decision logged as JSONL to --log.
+ """
+-import argparse, datetime, json, math, socket, socketserver, threading, time, urllib.parse
++import argparse, datetime, json, math, socket, socketserver, sys, threading, time, urllib.parse
+ 
+ SO_MARK = 36
+@@ -183,6 +187,17 @@
+             if len(errs) > 1:
+                 rec["error_count"] = len(errs)
+-        try: self._log(rec)
+-        except Exception: pass
++        try:
++            self._log(rec)
++        except Exception as e:
++            try:
++                with open(str(self.log_path) + '.faillog', 'a', encoding='utf-8') as f:
++                    f.write(json.dumps({'ts': now(), 'event': 'log_write_failed', 'orig_event': rec.get('event'), 'error': repr(e), 'rec': rec}, ensure_ascii=False) + "\n")
++            except Exception:
++                pass
++            try:
++                sys.stderr.write('G3_PROXY_LOG_FAIL event=%s err=%r\n' % (rec.get('event'), e))
++                sys.stderr.flush()
++            except Exception:
++                pass
+         try: up.close()
+         except Exception: pass
